@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>✦ 倒數計時器（星星左側＋排序＋符號按鈕＋完成圓圈）✦</title>
+<style>
+:root{--line:#d6c6b8;--card:#fff;--ink:#38281e;--ring:#e0cdbf;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+  /* 咖啡系漸層背景 */
+  background: linear-gradient(180deg,#efe6dc 0%, #f7efe6 50%, #f3eadf 100%);
+  color:var(--ink);
+}
+header{position:sticky;top:0;background:rgba(243,234,223,0.92);backdrop-filter:blur(8px);border-bottom:1px dashed var(--line);z-index:10;}
+.wrap{max-width:1200px;margin:0 auto;padding:14px 16px;}
+h1{margin:.2rem 0;}.sub{opacity:.9;}
+.toolbar{display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap;}
+.btn{cursor:pointer;border:none;border-radius:12px;padding:8px 12px;font-weight:800;background:var(--card);box-shadow:0 0 0 2px var(--ring);}
+#main{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px;}
+.stream{border:1px dashed var(--line);border-radius:12px;padding:10px;background:var(--card);position:relative;min-height:160px;}
+.stream .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;}
+.stream .star-btn{
+  width:28px;height:28px;
+  font-size:16px;
+  border:2px solid pink;   /* 粉紅色圈線 */
+  border-radius:50%;
+  background:transparent;
+  cursor:pointer;
+  flex-shrink:0;
+  margin-right:6px;
+  color:#999;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  line-height:1;
+  padding:0;
+}
+.stream .star-btn.active{color:#ffd700;}
+.stream .name{flex:1; min-width:80px; padding:6px 8px; border:1px solid var(--line); border-radius:8px;background:#fff9f4;}
+.stream .time{width:60px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff9f4;}
+.stream .move-btn{width:32px;height:32px;border:2px solid #8aa66b;border-radius:6px;background:var(--card);cursor:pointer;margin-left:2px;font-weight:bold;}
+.count,.endtime{font-weight:900;margin-top:4px;}
+.endtime{opacity:0.7;font-size:0.9em;}
+.add-block-btn{border:1px dashed #e0cdbf;border-radius:12px;padding:12px;text-align:center;cursor:pointer;background:var(--card);font-weight:700;min-height:140px;display:flex;align-items:center;justify-content:center;}
+/* 操作按鈕 4 等分 */
+.stream .row.actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.stream .row.actions .btn {
+  width: 100%;
+  height: 40px;
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:var(--card);
+  box-shadow:0 0 0 1px rgba(0,0,0,0.02);
+  color:var(--ink);
+  /* 與名稱欄相同的邊框顏色 */
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+/* 排序工具欄 */
+.sortbar{position:absolute;top:12px;right:16px;display:flex;gap:6px;}
+/* 計時結束右下圓圈（放大版）*/
+.stream .over-circle {
+  position:absolute;
+  bottom:8px;
+  right:8px;
+  width:48px;
+  height:48px;
+  border:2px solid #7b3f2f;
+  border-radius:50%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-weight:700;
+  font-size:1em;
+  color:#7b3f2f;
+  background:rgba(255,250,245,0.95);
+  display:none;
+}
+</style>
+</head>
+<body>
+<header>
+<div class="wrap">
+<h1>✦ 倒數計時器（星星左側＋排序＋符號按鈕＋完成圓圈）✦</h1>
+<div class="sub">每行 4 個方塊，可上下移動，星星左側，操作按鈕為符號，時間到右下顯示 +分。</div>
+<div class="toolbar">
+  <button class="btn" onclick="resetAll()">全部重設</button>
+  <label>音量 <input id="vol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+  <label><input id="mute" type="checkbox"> 靜音</label>
+
+  <!-- 新增：匯出 / 匯入 按鈕（文字）-->
+  <button class="btn" onclick="exportConfig()">匯出</button>
+  <button class="btn" onclick="document.getElementById('importFile').click()">匯入</button>
+  <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="handleImportFile(event)">
+</div>
+<div class="sortbar">
+<select id="sortKey">
+  <option value="remain">剩餘時間</option>
+  <option value="end">完成時間</option>
+  <option value="name">名稱</option>
+</select>
+<select id="sortOrder">
+  <option value="asc">由小到大</option>
+  <option value="desc">由大到小</option>
+</select>
+<button class="btn" onclick="sortBlocks()">排序</button>
+</div>
+</div>
+</header>
+
+<div class="wrap">
+<div id="main"></div>
+</div>
+
+<script>
+let blockId=0;
+const timers={}, overTimers={}, blockMeta={};
+let actx, master;
+
+function audio(){ if(!actx){ actx=new (window.AudioContext||window.webkitAudioContext)(); master=actx.createGain(); master.gain.value=parseFloat(document.getElementById('vol').value||0.7); master.connect(actx.destination); document.getElementById('vol').addEventListener('input', e=>{ master.gain.value=parseFloat(e.target.value); }); } }
+function playChime(){ if(document.getElementById('mute').checked) return; audio(); const now=actx.currentTime; [660,880,990].forEach((f,i)=>{const o=actx.createOscillator();const g=actx.createGain();o.type='triangle';o.frequency.value=f;o.connect(g);g.connect(master);g.gain.setValueAtTime(.5,now+i*.1);g.gain.exponentialRampToValueAtTime(.001,now+i*.1+.45);o.start(now+i*.1);o.stop(now+i*.1+.45);}); }
+
+function addBlock(name=''){
+  const id='block_'+(blockId++);
+  const main=document.getElementById('main');
+  const div=document.createElement('div');
+  div.className='stream';
+  div.id=id;
+  div.innerHTML=`
+    <div class="row">
+      <button class="star-btn" onclick="toggleFav(this)">☆</button>
+      <input class="name" placeholder="名稱" value="${name}">
+      <div style="display:flex;flex-direction:column;margin-left:4px;">
+        <button class="move-btn" onclick="moveBlock('${id}',-1)">↑</button>
+        <button class="move-btn" onclick="moveBlock('${id}',1)">↓</button>
+      </div>
+    </div>
+    <div class="row"><input type="checkbox" id="${id}-chk"><label for="${id}-a">提前提醒(分)</label><input id="${id}-a" class="time" type="number" value="5"></div>
+    <div class="row"><input id="${id}-h" class="time" type="number" placeholder="時">
+                     <input id="${id}-m" class="time" type="number" placeholder="分">
+                     <input id="${id}-s" class="time" type="number" placeholder="秒"></div>
+    <div class="row actions">
+      <button class="btn" onclick="startTimer('${id}')">▶️</button>
+      <button class="btn" onclick="pauseTimer('${id}')">⏸️</button>
+      <button class="btn" onclick="resetTimer('${id}')">🔄</button>
+      <button class="btn" onclick="delBlock('${id}')">🗑️</button>
+    </div>
+    <div class="count" id="${id}-count">尚未設定</div>
+    <div class="endtime" id="${id}-endtime"></div>
+    <div id="${id}-over" class="over-circle"></div>
+  `;
+  const addDiv=document.getElementById('addBlockDiv');
+  if(addDiv) main.insertBefore(div, addDiv);
+  else main.appendChild(div);
+  updateAddBlock();
+}
+
+function updateAddBlock(){
+  let addDiv=document.getElementById('addBlockDiv');
+  if(!addDiv){
+    addDiv=document.createElement('div');
+    addDiv.id='addBlockDiv';
+    addDiv.className='add-block-btn';
+    addDiv.textContent='＋ 新增方塊';
+    addDiv.onclick=()=>addBlock();
+    document.getElementById('main').appendChild(addDiv);
+  }
+}
+
+function moveBlock(id,dir){
+  const main=document.getElementById('main');
+  const item=document.getElementById(id);
+  const nodes=Array.from(main.children).filter(n=>n.id!=='addBlockDiv');
+  const idx=nodes.indexOf(item);
+  const newIdx=idx+dir;
+  if(newIdx<0 || newIdx>=nodes.length) return;
+  main.insertBefore(item, dir>0 ? nodes[newIdx].nextSibling : nodes[newIdx]);
+}
+
+function delBlock(id){
+  // 清除 intervals 並 delete key
+  if (timers[id]){ clearInterval(timers[id]); delete timers[id]; }
+  if (overTimers[id]){ clearInterval(overTimers[id]); delete overTimers[id]; }
+  // 移除 DOM
+  const el = document.getElementById(id);
+  if (el) el.remove();
+  // 清除 meta
+  if (blockMeta[id]) delete blockMeta[id];
+  updateAddBlock();
+}
+
+function startTimer(id){
+  const h=+document.getElementById(id+'-h').value||0;
+  const m=+document.getElementById(id+'-m').value||0;
+  const s=+document.getElementById(id+'-s').value||0;
+  const chk=document.getElementById(id+'-chk').checked;
+  const a=+document.getElementById(id+'-a').value||0;
+  const total=h*3600+m*60+s;
+  if(total<=0){ alert('請輸入時間'); return; }
+  const end=Date.now()+total*1000;
+  blockMeta[id]={endTime:end};
+
+  // 清除舊的 intervals（並 delete key）
+  if (timers[id]) { clearInterval(timers[id]); delete timers[id]; }
+  if (overTimers[id]) { clearInterval(overTimers[id]); delete overTimers[id]; }
+
+  const overCircle=document.getElementById(id+'-over');
+  overCircle.style.display='none';
+  overCircle.textContent='';
+
+  timers[id]=setInterval(()=>{
+    let remain=Math.max(0,Math.floor((end-Date.now())/1000));
+    blockMeta[id].remain=remain;
+    const mm=Math.floor(remain/60);
+    const ss=remain%60;
+    document.getElementById(id+'-count').textContent='剩餘 '+mm+':'+ss.toString().padStart(2,'0')+' ▶️';
+    const dt=new Date(end);
+    document.getElementById(id+'-endtime').textContent=`完成時間：${String(dt.getHours()).padStart(2,'0')}時${String(dt.getMinutes()).padStart(2,'0')}分${String(dt.getSeconds()).padStart(2,'0')}秒`;
+    if(chk && remain===a*60){ playChime(); }
+    if(remain<=0){
+      clearInterval(timers[id]);
+      delete timers[id];
+      playChime();
+      overCircle.style.display='flex';
+      // 夾住負值，避免 -1
+      const msPassed0 = Math.max(0, Date.now() - end);
+      overCircle.textContent = '+' + Math.floor(msPassed0 / 60000);
+      // 每分鐘更新（以 Date.now 計算）
+      overTimers[id]=setInterval(()=>{
+        const msPassed = Math.max(0, Date.now() - end);
+        overCircle.textContent = '+' + Math.floor(msPassed / 60000);
+      },60000);
+    }
+  },1000);
+}
+
+function pauseTimer(id){
+  if (timers[id]) { clearInterval(timers[id]); delete timers[id]; }
+  const countEl=document.getElementById(id+'-count');
+  if(countEl && countEl.textContent.includes('剩餘')){
+    countEl.textContent = countEl.textContent.replace(/▶️|⏸️/,'⏸️');
+  }
+}
+
+function resetTimer(id){
+  // 停止並清除所有該方塊的 intervals / meta
+  if (timers[id]){ clearInterval(timers[id]); delete timers[id]; }
+  if (overTimers[id]){ clearInterval(overTimers[id]); delete overTimers[id]; }
+
+  const overCircle=document.getElementById(id+'-over');
+  if(overCircle) overCircle.style.display='none';
+
+  document.getElementById(id+'-count').textContent='尚未設定';
+  document.getElementById(id+'-endtime').textContent='';
+  document.getElementById(id+'-h').value='';
+  document.getElementById(id+'-m').value='';
+  document.getElementById(id+'-s').value='';
+  document.getElementById(id+'-chk').checked=false;
+  if (blockMeta[id]) delete blockMeta[id];
+}
+
+function resetAll(){
+  // 清掉所有 interval 並 delete key
+  Object.keys(timers).forEach(k=>{
+    if (timers[k]) clearInterval(timers[k]);
+    delete timers[k];
+  });
+  Object.keys(overTimers).forEach(k=>{
+    if (overTimers[k]) clearInterval(overTimers[k]);
+    delete overTimers[k];
+  });
+
+  // 清掉 meta
+  Object.keys(blockMeta).forEach(k=>delete blockMeta[k]);
+
+  // 清 DOM 與重置 id
+  document.getElementById('main').innerHTML='';
+  blockId=0;
+  addBlock();
+}
+
+/* ---------- 新增：匯出 / 匯入 功能（下方） ---------- */
+
+// 匯出目前設定成 JSON 並下載
+function exportConfig(){
+  const main=document.getElementById('main');
+  const nodes=Array.from(main.children).filter(n=>n.id!=='addBlockDiv');
+  const data = nodes.map(node=>{
+    const id = node.id;
+    const name = node.querySelector('.name')?.value || '';
+    const h = +(document.getElementById(id+'-h')?.value||0);
+    const m = +(document.getElementById(id+'-m')?.value||0);
+    const s = +(document.getElementById(id+'-s')?.value||0);
+    const remind = +(document.getElementById(id+'-a')?.value||0);
+    const remindOn = !!document.getElementById(id+'-chk')?.checked;
+    const star = node.querySelector('.star-btn')?.classList.contains('active')||false;
+    const meta = blockMeta[id] || {};
+    return {
+      name, h, m, s, remind, remindOn, star,
+      endTime: meta.endTime || null,
+      running: !!timers[id]
+    };
+  });
+  const blob = new Blob([JSON.stringify(data,null,2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const ts = new Date().toISOString().replace(/[:.]/g,'-');
+  a.href = url;
+  a.download = `timers_export_${ts}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// 讀檔處理
+function handleImportFile(e){
+  const f = e.target.files?.[0];
+  if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ()=> {
+    try{
+      const parsed = JSON.parse(reader.result);
+      importConfig(parsed);
+    }catch(err){
+      alert('匯入失敗：檔案不是正確的 JSON 設定檔');
+    } finally {
+      e.target.value = ''; // allow re-import same file if needed
+    }
+  };
+  reader.readAsText(f);
+}
+
+// 匯入設定：清除現有並建立匯入的方塊
+function importConfig(data){
+  if(!Array.isArray(data)){ alert('匯入格式錯誤：預期為陣列'); return; }
+  // 清掉現有（會清 timers / overTimers / meta / DOM）
+  resetAll();
+
+  // 移除在 resetAll() 被新增的空方塊（我們要用匯入資料取代）
+  const main=document.getElementById('main');
+  Array.from(main.children).forEach(n=>{
+    if(n.id !== 'addBlockDiv') n.remove();
+  });
+  // 重新建立每一個 block
+  data.forEach(item=>{
+    const name = item.name||'';
+    addBlock(name);
+    const id = 'block_'+(blockId-1); // 剛建立的 id
+    // 設定提醒
+    if(typeof item.remind === 'number') document.getElementById(id+'-a').value = item.remind;
+    document.getElementById(id+'-chk').checked = !!item.remindOn;
+    // 設定名稱已由 addBlock 填入
+    // 設定星星
+    if(item.star){
+      const starBtn = document.getElementById(id).querySelector('.star-btn');
+      if(starBtn){ starBtn.classList.add('active'); starBtn.textContent='⭐'; }
+    }
+    // 若有 endTime，決定要啟動倒數或顯示已過時間
+    if(item.endTime){
+      const end = Number(item.endTime);
+      if(!isNaN(end)){
+        const now = Date.now();
+        if(end > now){
+          // 設定倒數的輸入框（以剩餘時間填入）並啟動
+          const remain = Math.max(0, Math.floor((end - now)/1000));
+          const hh = Math.floor(remain/3600);
+          const mm = Math.floor((remain%3600)/60);
+          const ss = remain%60;
+          document.getElementById(id+'-h').value = hh;
+          document.getElementById(id+'-m').value = mm;
+          document.getElementById(id+'-s').value = ss;
+          // 開始倒數
+          startTimer(id);
+        } else {
+          // 已過：顯示 +分 圓圈
+          const overCircle = document.getElementById(id+'-over');
+          if(overCircle){
+            const mins = Math.floor(Math.max(0, now - end)/60000);
+            overCircle.style.display='flex';
+            overCircle.textContent = '+' + mins;
+            // 啟動每分鐘更新
+            if (overTimers[id]) { clearInterval(overTimers[id]); delete overTimers[id]; }
+            overTimers[id] = setInterval(()=>{
+              const mins2 = Math.floor(Math.max(0, Date.now() - end)/60000);
+              overCircle.textContent = '+' + mins2;
+            },60000);
+          }
+        }
+        // store meta
+        blockMeta[id] = { endTime: end };
+      }
+    } else {
+      // 如果匯入時有 h/m/s 指定但沒 endTime，只把數值填進 input，不自動啟動
+      if(typeof item.h === 'number') document.getElementById(id+'-h').value = item.h;
+      if(typeof item.m === 'number') document.getElementById(id+'-m').value = item.m;
+      if(typeof item.s === 'number') document.getElementById(id+'-s').value = item.s;
+    }
+  });
+}
+
+/* ---------- 匯出 / 匯入 功能（上方）結束 ---------- */
+
+function toggleFav(el){
+  if(el.classList.contains('active')){
+    el.classList.remove('active'); el.textContent='☆';
+  } else{
+    el.classList.add('active'); el.textContent='⭐';
+  }
+}
+
+function sortBlocks(){
+  const key=document.getElementById('sortKey').value;
+  const order=document.getElementById('sortOrder').value;
+  const main=document.getElementById('main');
+  const nodes=Array.from(main.children).filter(n=>n.id!=='addBlockDiv');
+  nodes.sort((a,b)=>{
+    // 未設定名稱的方塊永遠排在最後
+    const na = (a.querySelector('.name')?.value||'').trim();
+    const nb = (b.querySelector('.name')?.value||'').trim();
+    const aEmpty = na === '';
+    const bEmpty = nb === '';
+    if(aEmpty && !bEmpty) return 1;   // a 放後面
+    if(!aEmpty && bEmpty) return -1;  // b 放後面
+    // 若兩者皆空或皆非空，依使用者指定的排序條件排序
+    let va, vb;
+    if(key==='remain'){
+      va=blockMeta[a.id]?.remain??Infinity;
+      vb=blockMeta[b.id]?.remain??Infinity;
+      return order==='asc' ? (va-vb) : (vb-va);
+    } else if(key==='end'){
+      va=blockMeta[a.id]?.endTime??Infinity;
+      vb=blockMeta[b.id]?.endTime??Infinity;
+      return order==='asc' ? (va-vb) : (vb-va);
+    } else if(key==='name'){
+      // 兩者皆為非空或皆為空（若皆空，上面已 return，不會到這）
+      return order==='asc'
+        ? na.localeCompare(nb,'zh-Hant',{numeric:true})
+        : nb.localeCompare(na,'zh-Hant',{numeric:true});
+    }
+    return 0;
+  });
+  nodes.forEach(n=>main.insertBefore(n,document.getElementById('addBlockDiv')));
+}
+
+// 初始化
+addBlock();
+</script>
+</body>
+</html>
